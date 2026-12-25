@@ -98,4 +98,4 @@ Full credit to the original author, **Lorenz Cuno Klopfenstein**, and the upstre
 project — this fork contains the .NET 8 rebuild (4.0); the legacy .NET Framework
 codebase remains available upstream.
 
-*The 4.0 (.NET 8) rebuild was developed with the assistance of AI (Muse).* 
+*The 4.0 (.NET 8) rebuild was developed with the assistance of AI (Muse).* aa3e44c (Add OnTopReplica 4.0 (.NET 8 rebuild))
