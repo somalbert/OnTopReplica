@@ -449,12 +449,20 @@ sealed class MainForm : Form {
     }
 
     void PollClickThroughHover() {
-        if (!Visible || !_miClickThrough.Checked) { if (Opacity != _baseOpacity && _miClickThrough.Checked) Opacity = _baseOpacity; return; }
+        if (!Visible || !_miClickThrough.Checked) {
+            if (Math.Abs(Opacity - _baseOpacity) > 0.001) Opacity = _baseOpacity;
+            return;
+        }
+        // WinForms' Opacity setter can drop WS_EX_TRANSPARENT; keep it enforced while active.
+        EnsureClickThroughStyle();
         WindowApi.GetCursorPos(out var p);
         var r = WindowApi.RectOf(Handle);
         bool inside = p.X >= r.X && p.X < r.Right && p.Y >= r.Y && p.Y < r.Bottom;
         double want = inside ? 0.6 : _baseOpacity;
-        if (Math.Abs(Opacity - want) > 0.001) Opacity = want;
+        if (Math.Abs(Opacity - want) > 0.001) {
+            Opacity = want;
+            EnsureClickThroughStyle();
+        }
     }
 
     /// <summary>Forward a mouse click on the clone to the same relative point in the source window.</summary>
@@ -684,17 +692,33 @@ sealed class MainForm : Form {
 
     // ---------- behaviour ----------
     void ApplyClickThrough(bool on, bool silent = false) {
-        int ex = (int)GetWindowLongWrapper(Handle, GWL_EXSTYLE2);
+        int ex = GetWindowExStyle(Handle);
         // Only toggle TRANSPARENT here: WS_EX_LAYERED is owned by WinForms' Opacity machinery;
         // stripping it externally makes the next Opacity= throw Win32Exception(87) in UpdateLayered.
         int want = on ? ex | 0x80000 | 0x20 : ex & ~0x20;
-        SetWindowLongWrapper(Handle, GWL_EXSTYLE2, want);
+        SetWindowExStyle(Handle, want);
         _miClickThrough.Checked = on;
+        if (!on && Math.Abs(Opacity - _baseOpacity) > 0.001) Opacity = _baseOpacity;
         if (on && !silent) _log.Write("Click-through on (use tray or hotkey to turn off)");
         Save();
     }
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern IntPtr GetWindowLongWrapper(IntPtr h, int i);
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern IntPtr SetWindowLongWrapper(IntPtr h, int i, int v);
+
+    void EnsureClickThroughStyle() {
+        int ex = GetWindowExStyle(Handle);
+        const int want = 0x80000 | 0x20; // WS_EX_LAYERED | WS_EX_TRANSPARENT
+        if ((ex & want) != want) SetWindowExStyle(Handle, ex | want);
+    }
+
+    static int GetWindowExStyle(IntPtr h) =>
+        IntPtr.Size == 8 ? (int)(long)GetWindowLongPtrW(h, GWL_EXSTYLE2) : GetWindowLongW32(h, GWL_EXSTYLE2);
+    static void SetWindowExStyle(IntPtr h, int value) {
+        if (IntPtr.Size == 8) SetWindowLongPtrW(h, GWL_EXSTYLE2, (IntPtr)value);
+        else SetWindowLongW32(h, GWL_EXSTYLE2, value);
+    }
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLongW32(IntPtr h, int i);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern int SetWindowLongW32(IntPtr h, int i, int v);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtrW(IntPtr h, int i);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtrW(IntPtr h, int i, IntPtr v);
 
     static Rectangle AllScreensBounds() {
         var all = Screen.AllScreens;
@@ -748,7 +772,7 @@ sealed class MainForm : Form {
     }
     void ApplyScene(Scene sc) {
         Location = new Point(sc.WindowX, sc.WindowY); Size = new Size(sc.WindowWidth, sc.WindowHeight);
-        Opacity = Math.Clamp(sc.Opacity, 0.1, 1.0);
+        Opacity = _baseOpacity = Math.Clamp(sc.Opacity, 0.1, 1.0);
         _crop = sc.HasCrop ? (sc.CropX!.Value, sc.CropY!.Value, sc.CropWidth!.Value, sc.CropHeight!.Value) : null;
         IntPtr h = (IntPtr)sc.SourceHwnd;
         if (h != IntPtr.Zero && WindowApi.IsWindow(h)) SetSource(new WindowInfo(sc.SourceHwnd, sc.SourceTitle, sc.SourceClass, WindowApi.IsIconic(h), WindowApi.RectOf(h)));
