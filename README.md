@@ -92,3 +92,5 @@ is kept intact on this branch for reference/upstream sync.
 ## License
 
 **OnTopReplica** is licensed under the [MS-RL (Microsoft Reciprocal License)](LICENSE).
+
+*The 4.0 (.NET 8) rebuild was developed with the assistance of AI (Muse).* 
