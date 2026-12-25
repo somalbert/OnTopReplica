@@ -93,4 +93,9 @@ is kept intact on this branch for reference/upstream sync.
 
 **OnTopReplica** is licensed under the [MS-RL (Microsoft Reciprocal License)](LICENSE).
 
+This repository is a fork of [LorenzCK/OnTopReplica](https://github.com/LorenzCK/OnTopReplica).
+Full credit to the original author, **Lorenz Cuno Klopfenstein**, and the upstream
+project — this fork contains the .NET 8 rebuild (4.0); the legacy .NET Framework
+codebase remains available upstream.
+
 *The 4.0 (.NET 8) rebuild was developed with the assistance of AI (Muse).* 

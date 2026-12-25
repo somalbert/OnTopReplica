@@ -48,8 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- Legacy .NET Framework 4.7 codebase, WindowsFormsAero dependency, and the
-  old MSI installer project (replaced by `dotnet publish`).
+- Legacy .NET Framework 4.7 codebase (removed from this fork; retained
+  upstream in [LorenzCK/OnTopReplica](https://github.com/LorenzCK/OnTopReplica)),
+  WindowsFormsAero dependency, and the old MSI installer project
+  (replaced by `dotnet publish`).
 
 ## [3.5.1]
 
