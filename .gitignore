@@ -14,3 +14,6 @@ publish/
 
 dist/
 tools/
+
+# Local project tracking
+progress.md
