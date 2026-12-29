@@ -238,6 +238,8 @@ sealed class MainForm : Form {
             M("Clone foreground window", CloneForeground),
             windowList,
             M("Switch to cloned window", SwitchToSource),
+            M("Close this clone", CloseThisReplica),
+            M("Hide", () => Hide()),
             new ToolStripSeparator(),
             M("New replica window", () => ReplicaManager.SpawnReplica()),
             M("Control center...", () => ReplicaManager.ShowControlCenter(this)),
@@ -263,8 +265,6 @@ sealed class MainForm : Form {
             new ToolStripSeparator(),
             M("Options...", OpenOptions),
             M("About", () => ShowDialogAboveClone(new AboutDialog())),
-            M("Close this clone", CloseThisReplica),
-            M("Hide", () => Hide()),
             M("Exit", ExitApp),
         });
         ContextMenuStrip = _menu;
