@@ -55,7 +55,7 @@ static class ReplicaManager {
 
     public static void RefreshControlCenter() {
         if (_controlCenter is { IsDisposed: false }) {
-            try { _controlCenter.BeginInvoke(_controlCenter.RefreshList); } catch { }
+            try { _controlCenter.BeginInvoke(new Action(() => _controlCenter.RefreshList())); } catch { }
         }
     }
 
