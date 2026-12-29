@@ -1,101 +1,106 @@
-# OnTopReplica
+﻿# OnTopReplica 5.0
 
 **A real-time always-on-top "replica" of a window of your choice, for Windows 10/11.**
 
-This simple utility shows a blank always-on-top window by default. Pick any other
-window on the system and an always up-to-date clone of it is shown always-on-top —
-using native DWM thumbnails, so it's cheap and pixel-accurate. Very useful for
-monitoring background processes, wrangling multi-window games/tools, or watching
-videos while working in other apps.
+OnTopReplica shows a live thumbnail clone of any window and keeps it always on top, using native DWM thumbnails (no custom capture pipeline). Version 5.0 builds on the 4.0 .NET 8 rebuild and turns it into a lightweight desktop overlay manager.
 
-## Features
+> 4.0 remains available on its branch/tag (`v4.0.0` / `v4-push`) so both versions can be built and tried.
 
-- Clone any window and keep it *always-on-top* while working with other windows
-- Crop a sub-region of the clone (drag on the clone, numeric region editor, saved regions)
-- **Scenes** — save and recall complete setups (source window, position/size, opacity, click-through, crop, borderless, aspect lock)
-- Auto-resize to fit the source (original/half/double size, fullscreen modes: Standard / Fullscreen / All screens)
-- Position lock to any screen corner or center
+## What's new in 5.0
+
+### New functions
+- **Multiple independent replicas**: open several clone windows at once (`Ctrl+Alt+N` or menu). Each replica has its own source, crop, opacity, click-through, borderless/fullscreen, and position state.
+- **Control Center**: manage active replicas from one dashboard (`Ctrl+Alt+O` or menu/tray). Controls include show/hide, close, new replica, select source, clone foreground, opacity, click-through, borderless, always-on-top, crop/clear crop, fullscreen, quick position, and workspace save/restore.
+- **Workspaces**: save the current set of replicas as a named workspace and restore it later. The last workspace can also be restored on launch.
+- **Smart edge snapping**: while moving a replica, it snaps to screen working-area edges and to other replica windows (toggleable).
+- **Group window cycling**: cycle through windows selected in Group Switch mode with a hotkey (`Ctrl+Alt+G`).
+- **Startup restore option**: optional Windows startup launch and optional workspace restore on launch.
+
+### UI / behavior changes
+- Reorganized right-click/tray menus (grouped by Source / View / Behavior / Scenes & Workspaces / App) and removed duplicate settings entries from the context menu.
+- Control Center redesigned with a modern card layout, clearer sectioning, and scrollable controls.
+- Rounded-corner/border appearance support (DWM attributes, Windows 11).
+
+### New / updated settings
+- `RestoreWorkspaceOnLaunch` - restore last workspace when the app starts.
+- `SnapToEdges` - snap replicas to screen edges and other replicas while moving.
+- `ClickThroughOpacity` - opacity used when the mouse is over a click-through replica (controllable from Options and Control Center).
+- `HotkeyNewReplica` - default `Ctrl+Alt+N`.
+- `HotkeyControlCenter` - default `Ctrl+Alt+O`.
+- `HotkeyCycleGroup` - default `Ctrl+Alt+G`.
+- `RoundedCornersDefault` - enable rounded corners (Windows 11 DWM).
+- `StartWithWindows` - launch OnTopReplica at Windows sign-in.
+- Workspace storage (`Workspaces`, `LastWorkspace`) in settings.
+
+## Existing features (from 4.0)
+
+- Clone any window and keep it always-on-top (DWM thumbnails)
+- Crop a sub-region (drag on clone, numeric region editor, saved regions)
+- Scenes (save/recall source, geometry, opacity, click-through, crop, borderless, aspect lock)
+- Auto-resize / fit presets and fullscreen modes (Standard / Fullscreen / All screens)
+- Position lock (corners/center)
 - Adjustable opacity
-- **Click forwarding** — interact with the cloned window (routed to the child window under the point)
-- **Click-through** — the replica ignores mouse input, becoming a pure overlay (dims on hover so you can find it)
-- **Group switch** mode — automatically clones the least-recently-used window from a group as you switch between them
-- Borderless mode with drag-to-move and corner-drag-to-resize
-- Configurable global hotkeys (defaults: `Ctrl+Alt+T` show/hide, `Ctrl+Alt+C` clone foreground, `Ctrl+Alt+H` click-through)
-- Tray icon with dynamic window list and scene menu; close button hides to tray
-- Command-line options for automation (window id/title/class, region, padding, size, position, opacity, click-through/forwarding, fullscreen)
+- Click forwarding
+- Click-through overlay
+- Group switch mode (clone least-recently-used window in a selected group)
+- Borderless move/resize
+- Global hotkeys
+- Tray icon and window list
+- Command-line options
+
+## Hotkeys (defaults)
+
+| Action | Default |
+|---|---|
+| Show / hide | `Ctrl+Alt+T` |
+| Clone foreground window | `Ctrl+Alt+C` |
+| Toggle click-through | `Ctrl+Alt+H` |
+| New replica window | `Ctrl+Alt+N` |
+| Open Control Center | `Ctrl+Alt+O` |
+| Cycle group window | `Ctrl+Alt+G` |
+
+Hotkeys can be changed in **Options**.
 
 ## Requirements
 
-- Windows 10 or 11 (uses native DWM thumbnails)
-- .NET 8 runtime — or use a self-contained publish (see below)
+- Windows 10 or 11 (DWM thumbnails)
+- .NET 8 Desktop runtime (framework-dependent build) or a self-contained publish
 
-## Installation
-
-Download the latest build from the [releases](../../releases) section, or build from source:
+## Build / run
 
 ```powershell
-dotnet test OnTopReplica.Net8.slnx -c Release
+dotnet build src/OnTopReplica.App/OnTopReplica.App.csproj -c Release
 dotnet publish src/OnTopReplica.App/OnTopReplica.App.csproj -c Release -r win-x64 -o publish
-# self-contained (no .NET runtime needed):
+# self-contained:
 dotnet publish src/OnTopReplica.App/OnTopReplica.App.csproj -c Release -r win-x64 --self-contained true -o publish
 ```
 
 ## Usage
 
 1. Run `OnTopReplica.exe`.
-2. Right-click the clone window (or tray icon) → **Select a window…** (or press `Ctrl+Alt+C` with the target window in the foreground).
-3. Drag on the clone to crop a region; use the context menu for opacity, position lock, scenes, click-through/forwarding, and fullscreen.
-4. Click the LibreWolf/Firefox note below if video freezes when the browser is covered.
+2. Right-click the clone window (or tray icon) -> **Select a window...** (or use `Ctrl+Alt+C` on the target).
+3. Use the context menu or **Control Center** for opacity, crop, click-through, position, workspaces, and replicas.
+4. For multiple overlays, use **New replica window** and arrange/snap them as needed.
 
-Settings and scenes live in `%LocalAppData%\OnTopReplica\settings.json`; diagnostics in `%LocalAppData%\OnTopReplica\ontopreplica.log`.
-
+Settings/workspaces are stored in `%LocalAppData%\OnTopReplica\settings.json`; diagnostics in `%LocalAppData%\OnTopReplica\ontopreplica.log`.
 
 ## Project layout
 
 | Path | Contents |
 |---|---|
-| `src/OnTopReplica.App` | WinForms UI (clone window, menus, dialogs, tray) |
-| `src/OnTopReplica.Core` | Testable core: DWM thumbnail manager, JSON settings/scenes, geometry, hotkey parsing, logging |
+| `src/OnTopReplica.App` | WinForms UI (replica windows, control center, menus, dialogs, tray) |
+| `src/OnTopReplica.Core` | Core: DWM thumbnail manager, settings/workspaces, geometry, hotkey parsing, logging |
 | `tests/OnTopReplica.Tests` | xUnit unit tests |
 | `Docs/` | Architecture notes |
 
-See [CHANGELOG.md](CHANGELOG.md) for release history.
+## Version history
 
-## What's new in 4.0 vs. the original (3.5.1)
+- **5.0** - Multi-replica manager, Control Center, workspaces, edge snapping, cycle-group hotkey, controllable click-through hover opacity, startup/workspace restore options, menu/UI refresh.
+- **4.0** - .NET 8 rebuild of the original OnTopReplica (DWM thumbnail cloning, scenes, crop, hotkeys, CLI, tray).
 
-Based on the original README's feature list and roadmap:
-
-| Original 3.5.1 item | 4.0 status |
-|---|---|
-| Clone any window, always-on-top (DWM thumbnails) | ✅ Same mechanism, reimplemented directly on `dwmapi` (no WindowsFormsAero dependency) |
-| Subregion selection, stored for future use, relative coordinates | ✅ Drag-to-crop **plus** numeric region editor and saved regions |
-| Roadmap: "Stored scenarios" (clone by title/class + region + options) | ✅ Implemented as **Scenes** (full setup snapshots) |
-| Roadmap: "Improve/add High DPI support" | ✅ Physical-pixel monitor geometry for snapping/resizing; System-DPI manifest like the original |
-| Auto-resizing (fit original / half / quarter / fullscreen) | ✅ Original size, half, double, and fullscreen (Standard / Fullscreen / All screens) |
-| Position lock on any screen corner | ✅ Corners + center, flush to monitor edges |
-| Adjustable opacity | ✅ Menu presets, dims on hover in click-through mode |
-| Click forwarding | ✅ Routed to the actual child window under the point |
-| Click-through overlay | ✅ Same, with hover-dim to locate the clone |
-| Group-switch mode | ✅ Same, plus tray/group menus |
-| Requirements: Windows Vista+, .NET Framework 4.7, Aero | ⚠️ Changed: Windows 10/11 + .NET 8 runtime (or self-contained publish) |
-| Installation via MSI installer | ⚠️ Changed: `dotnet publish` (CI builds a `win-x64` artifact); no MSI yet |
-| Roadmap: newest WindowsFormsAero | ✅ Superseded — Aero dependency removed entirely |
-| Roadmap: move to Windows Store | ❌ Not pursued |
-
-**Also new in 4.0:** borderless drag-move/corner-resize editing, configurable
-global hotkeys, command-line automation (clone by window id/title/class,
-region/padding/size/position/opacity), crash-safe autosaved JSON settings
-with corrupt-file backup, capped diagnostic logging, unit tests, and
-GitHub Actions CI. The legacy `src/OnTopReplica` (.NET Framework) codebase
-is kept intact on this branch for reference/upstream sync.
-
-## License
+## License / credits
 
 **OnTopReplica** is licensed under the [MS-RL (Microsoft Reciprocal License)](LICENSE).
 
-This repository is a fork of [LorenzCK/OnTopReplica](https://github.com/LorenzCK/OnTopReplica).
-Full credit to the original author, **Lorenz Cuno Klopfenstein**, and the upstream
-project — this fork contains the .NET 8 rebuild (4.0); the legacy .NET Framework
-codebase remains available upstream.
-
-*The 4.0 (.NET 8) rebuild was developed with the assistance of AI (Muse).* aa3e44c (Add OnTopReplica 4.0 (.NET 8 rebuild))
+Original project by **Lorenz Cuno Klopfenstein**: [LorenzCK/OnTopReplica](https://github.com/LorenzCK/OnTopReplica).
+This 5.0 branch builds on the 4.0 .NET 8 rebuild and keeps 4.0 available for reference/builds.

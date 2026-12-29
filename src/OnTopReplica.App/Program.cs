@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using OnTopReplica.Core.Services;
 
 namespace OnTopReplica.App;
@@ -12,9 +12,10 @@ static class Program {
         try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { /* manifest also declares it */ }
 
         var cli = CliOptions.Parse(args);
-        var log = new SimpleLog();
-        if (cli.ShowHelp) { MessageBox.Show(CliOptions.HelpText, "OnTopReplica — command line"); return; }
-        if (cli.Error is not null) { MessageBox.Show(cli.Error + "\n\n" + CliOptions.HelpText, "OnTopReplica — invalid command line"); return; }
+        ReplicaManager.Initialize();
+        var log = ReplicaManager.Log;
+        if (cli.ShowHelp) { MessageBox.Show(CliOptions.HelpText, "OnTopReplica - command line"); return; }
+        if (cli.Error is not null) { MessageBox.Show(cli.Error + "\n\n" + CliOptions.HelpText, "OnTopReplica - invalid command line"); return; }
         using var mutex = new Mutex(initiallyOwned: true, "OnTopReplica-SingleInstance", out bool created);
         if (!created) {
             MessageBox.Show("OnTopReplica is already running (check the tray).", "OnTopReplica");
@@ -28,8 +29,12 @@ static class Program {
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        log.Write("Starting OnTopReplica 4.0 (.NET 8)");
-        Application.Run(new MainForm(cli));
+        log.Write("Starting OnTopReplica 5.0 (.NET 8)");
+        bool restore = args.Any(a => string.Equals(a, "--restore-workspace", StringComparison.OrdinalIgnoreCase))
+                       || (ReplicaManager.Settings.RestoreWorkspaceOnLaunch && ReplicaManager.Settings.LastWorkspace is { Replicas.Count: > 1 });
+        ReplicaManager.PendingWorkspaceRestore = restore ? ReplicaManager.Settings.LastWorkspace : null;
+        var primary = new MainForm(cli);
+        Application.Run(primary);
         mutex.ReleaseMutex();
     }
 
@@ -43,3 +48,4 @@ static class Program {
         try { MessageBox.Show("OnTopReplica hit an error and logged it.\nSee %LocalAppData%\\OnTopReplica\\last-error.txt\n\n" + ex.Message, "OnTopReplica", MessageBoxButtons.OK, MessageBoxIcon.Error); } catch { }
     }
 }
+

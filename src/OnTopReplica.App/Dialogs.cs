@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net.Http.Json;
 using OnTopReplica.Core.Models;
 using OnTopReplica.Core.Native;
@@ -106,36 +106,53 @@ sealed class OptionsDialog : Form {
     public TextBox TxtShowHide = new HotKeyTextBox() { Width = 170 };
     public TextBox TxtClone = new HotKeyTextBox() { Width = 170 };
     public TextBox TxtClickThrough = new HotKeyTextBox() { Width = 170 };
+    public TextBox TxtNewReplica = new HotKeyTextBox() { Width = 170 };
+    public TextBox TxtControlCenter = new HotKeyTextBox() { Width = 170 };
+    public TextBox TxtCycleGroup = new HotKeyTextBox() { Width = 170 };
     public CheckBox ChkRestoreWindow = new() { Text = "Remember last cloned window" };
     public CheckBox ChkRestoreSize = new() { Text = "Remember window position and size" };
     public CheckBox ChkCloseToTray = new() { Text = "Close button hides to tray" };
     public CheckBox ChkBorderless = new() { Text = "Borderless clone window" };
+    public CheckBox ChkStartWithWindows = new() { Text = "Start with Windows" };
+    public CheckBox ChkRestoreWorkspace = new() { Text = "Restore last workspace on launch" };
+    public CheckBox ChkSnapEdges = new() { Text = "Snap to screen edges and other replicas" };
+    public CheckBox ChkRounded = new() { Text = "Rounded corners (Windows 11)" };
+    public CheckBox ChkHoverControls = new() { Text = "Show hover controls when borderless" };
     public ComboBox CmbLanguage = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
+    public NumericUpDown NumClickThroughOpacity = new() { Minimum = 10, Maximum = 100, Width = 80, DecimalPlaces = 0 };
 
     public OptionsDialog(AppSettings s) {
-        Text = "Options"; Width = 380; Height = 380; ShowInTaskbar = true;
+        Text = "Options"; Width = 470; Height = 640; ShowInTaskbar = true;
         TxtShowHide.Text = s.HotkeyToggleVisible; TxtClone.Text = s.HotkeyCloneForeground; TxtClickThrough.Text = s.HotkeyToggleClickThrough;
+        TxtNewReplica.Text = s.HotkeyNewReplica; TxtControlCenter.Text = s.HotkeyControlCenter; TxtCycleGroup.Text = s.HotkeyCycleGroup;
         ChkRestoreWindow.Checked = s.RememberLastWindow; ChkRestoreSize.Checked = s.RestoreSizeAndPosition;
         ChkCloseToTray.Checked = s.CloseToTray; ChkBorderless.Checked = s.Borderless;
+        ChkStartWithWindows.Checked = s.StartWithWindows; ChkRestoreWorkspace.Checked = s.RestoreWorkspaceOnLaunch;
+        ChkSnapEdges.Checked = s.SnapToEdges; ChkRounded.Checked = s.RoundedCornersDefault; ChkHoverControls.Checked = s.ShowHoverControlsDefault;
+        NumClickThroughOpacity.Value = Math.Clamp((decimal)Math.Round(s.ClickThroughOpacity * 100), 10, 100);
         foreach (var c in new[] { "", "en-US", "de-DE", "fr-FR", "es-ES", "it-IT", "pt-BR", "pl-PL", "ja-JP", "zh-CN" })
             CmbLanguage.Items.Add(c.Length == 0 ? "(system default)" : c);
         CmbLanguage.SelectedIndex = Math.Max(0, CmbLanguage.FindStringExact(s.Language.Length == 0 ? "(system default)" : s.Language));
-        var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10) };
+        var panel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(10) };
         int y = 10;
         void AddRow(string label, Control c) {
-            var l = new Label { Text = label, Location = new Point(10, y + 3), AutoSize = true, Width = 170 };
-            c.Location = new Point(185, y);
+            var l = new Label { Text = label, Location = new Point(10, y + 3), AutoSize = true, Width = 180 };
+            c.Location = new Point(200, y);
             panel.Controls.Add(l); panel.Controls.Add(c); y += 30;
         }
         AddRow("Show/hide hotkey:", TxtShowHide);
         AddRow("Clone foreground:", TxtClone);
         AddRow("Toggle click-through:", TxtClickThrough);
+        AddRow("New replica:", TxtNewReplica);
+        AddRow("Control center:", TxtControlCenter);
+        AddRow("Cycle group window:", TxtCycleGroup);
         AddRow("Language (restart):", CmbLanguage);
+        AddRow("Click-through hover opacity %:", NumClickThroughOpacity);
         y += 6;
-        foreach (var chk in new[] { ChkRestoreWindow, ChkRestoreSize, ChkCloseToTray, ChkBorderless }) {
-            chk.Location = new Point(10, y); chk.AutoSize = true; panel.Controls.Add(chk); y += 26;
+        foreach (var chk in new[] { ChkRestoreWindow, ChkRestoreSize, ChkCloseToTray, ChkBorderless, ChkStartWithWindows, ChkRestoreWorkspace, ChkSnapEdges, ChkRounded }) {
+            chk.Location = new Point(10, y); chk.AutoSize = true; panel.Controls.Add(chk); y += 28;
         }
-        var btns = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 40, Padding = new Padding(6) };
+        var btns = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 44, Padding = new Padding(6) };
         var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Width = 90 };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = 90 };
         btns.Controls.Add(cancel); btns.Controls.Add(ok);
@@ -144,14 +161,13 @@ sealed class OptionsDialog : Form {
         Theme.StyleButtons(this, ok); Theme.Darken(this);
     }
 }
-
 sealed class AboutDialog : Form {
     readonly Label _status = new() { AutoSize = true, Text = "" };
     public AboutDialog() {
         Text = "About OnTopReplica"; Width = 420; Height = 240; ShowInTaskbar = true;
         var txt = new Label {
             Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10),
-            Text = "OnTopReplica 4.0 (.NET 8 rebuild)\nClone any window on top of others using DWM thumbnails.\n\nOriginal author: Lorenz Cuno Klopfenstein\nhttps://github.com/LorenzCK/OnTopReplica\nThis rebuild: .NET 8, MIT license (see LICENSE.txt).",
+            Text = "OnTopReplica 5.0 (.NET 8)\nYour desktop. Your overlays.\n\n- Multiple independent replica windows\n- Control center for managing replicas\n- Workspace save/restore and startup restore\n- Edge snapping, rounded corners, hover controls\n- DWM thumbnail cloning (no capture pipeline)\n\nOriginal author: Lorenz Cuno Klopfenstein\nhttps://github.com/LorenzCK/OnTopReplica\nv5 enhancements: .NET 8, MIT license.",
         };
         var btns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 42, Padding = new Padding(8) };
         var upd = new Button { Text = "Check for updates", Width = 140 };
@@ -177,3 +193,10 @@ static class UpdateChecker {
         public string? TagName { get; set; } public string? Name { get; set; } public string? HtmlUrl { get; set; }
     }
 }
+
+
+
+
+
+
+

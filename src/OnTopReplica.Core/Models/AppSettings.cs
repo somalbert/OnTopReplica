@@ -1,6 +1,6 @@
-namespace OnTopReplica.Core.Models;
+﻿namespace OnTopReplica.Core.Models;
 
-/// <summary>Full persisted scene state: geometry, appearance, source identity and crop (PR #195 idea).</summary>
+/// <summary>Full persisted replica state: geometry, appearance, source identity and crop.</summary>
 public sealed class Scene {
     public string Name { get; set; } = "";
     public int WindowX { get; set; } public int WindowY { get; set; }
@@ -17,6 +17,13 @@ public sealed class Scene {
     public int? CropX { get; set; } public int? CropY { get; set; }
     public int? CropWidth { get; set; } public int? CropHeight { get; set; }
     public bool HasCrop => CropX is not null && CropWidth is { } w && w > 0;
+    // v5 appearance / layout
+    public bool RoundedCorners { get; set; } = true;
+    public string BorderColor { get; set; } = ""; // hex "#RRGGBB" or empty = default
+    public bool ShowHoverControls { get; set; } = true;
+    public string MonitorDevice { get; set; } = "";
+    public bool AlwaysOnTop { get; set; } = true;
+    public int ZOrderPriority { get; set; } = 0; // higher = above other replicas
 
     public static Scene Snapshot(string name, int x, int y, int w, int h, double opacity, bool clickThrough,
         string title, string cls, long hwnd, (int X, int Y, int W, int H)? crop, bool borderless = false, bool keepAspect = true) => new() {
@@ -35,6 +42,12 @@ public sealed class StoredRegion {
     public override string ToString() => Name;
 }
 
+/// <summary>A named workspace = a set of replica window states that can be restored together.</summary>
+public sealed class Workspace {
+    public string Name { get; set; } = "Workspace";
+    public List<Scene> Replicas { get; set; } = new();
+}
+
 public sealed class AppSettings {
     public Scene LastScene { get; set; } = new() { Name = "Last session" };
     public List<Scene> Scenes { get; set; } = new();
@@ -50,5 +63,19 @@ public sealed class AppSettings {
     public string HotkeyToggleVisible { get; set; } = "Ctrl+Alt+T";
     public string HotkeyCloneForeground { get; set; } = "Ctrl+Alt+C";
     public string HotkeyToggleClickThrough { get; set; } = "Ctrl+Alt+H";
+    public string HotkeyNewReplica { get; set; } = "Ctrl+Alt+N";
+    public string HotkeyControlCenter { get; set; } = "Ctrl+Alt+O";
+    public string HotkeyCycleGroup { get; set; } = "Ctrl+Alt+G";
     public string Language { get; set; } = ""; // empty = system culture
+    // v5
+    public bool RestoreWorkspaceOnLaunch { get; set; } = true;
+    public double ClickThroughOpacity { get; set; } = 0.6; // opacity when mouse is over a click-through replica
+    public bool SnapToEdges { get; set; } = true;
+    public bool RoundedCornersDefault { get; set; } = true;
+    public bool ShowHoverControlsDefault { get; set; } = true;
+    public string AccentColor { get; set; } = "#0F6CBD"; // default accent
+    public List<Workspace> Workspaces { get; set; } = new();
+    public Workspace? LastWorkspace { get; set; }
 }
+
+

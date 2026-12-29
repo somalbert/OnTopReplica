@@ -7,21 +7,23 @@ using OnTopReplica.Core.Services;
 namespace OnTopReplica.App;
 
 sealed class MainForm : Form {
-    readonly SettingsStore _store = new();
-    readonly SimpleLog _log = new();
+    readonly SettingsStore _store;
+    readonly SimpleLog _log;
     readonly AppSettings _settings;
     readonly DwmThumbnailManager _thumb = new();
     // NOTE: intentionally no child panel covering the client area. The DWM thumbnail is drawn
     // into this form's surface; an opaque dock-filled child panel paints over it (black clone).
-    readonly Label _empty = new() { Dock = DockStyle.Fill, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, Text = "Right-click → Select a window to clone" };
+    readonly Label _empty = new() { Dock = DockStyle.Fill, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, Text = "Right-click -> Select a window to clone" };
     readonly NotifyIcon _tray = new();
     readonly ContextMenuStrip _menu = new();
     readonly ContextMenuStrip _trayMenu = new();
     readonly System.Windows.Forms.Timer _thumbTimer = new() { Interval = 120 };
     ToolStripMenuItem _miClickThrough = null!, _miCloseToTray = null!, _miFullscreen = null!, _miBorderless = null!, _miRemember = null!, _miRestoreSize = null!, _miAspect = null!;
     (int W, int H) _lastSrcSize;
-    ToolStripMenuItem _miClickForwarding = null!, _miGroupSwitch = null!;
+    ToolStripMenuItem _miClickForwarding = null!, _miGroupSwitch = null!, _miSnapEdges = null!, _miRounded = null!;
     readonly CliOptions? _cli;
+    readonly bool _isPrimary;
+    readonly Scene? _sceneOverride;
     SnapCorner? _positionLock;
     bool _applyingLock;
     double _baseOpacity = 1.0;
@@ -38,23 +40,30 @@ sealed class MainForm : Form {
     (int X, int Y, int W, int H) _fitted;
     bool _exit, _cropMode, _drawing;
     Point _drawStart, _drawNow;
-    const int HK_TOGGLE = 1, HK_CLONE = 2, HK_CLICK = 3;
+    const int HK_TOGGLE = 1, HK_CLONE = 2, HK_CLICK = 3, HK_NEW = 4, HK_CENTER = 5, HK_CYCLE_GROUP = 6;
     const int WM_HOTKEY = 0x0312;
+    const int WM_MOVING = 0x0216;
 
     [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
     [DllImport("user32.dll", SetLastError = true)] static extern bool UnregisterHotKey(IntPtr h, int id);
     const int GWL_EXSTYLE2 = -20;
 
-    public MainForm(CliOptions? cli = null) {
+    public bool HasSource => _source != IntPtr.Zero;
+
+    public MainForm(CliOptions? cli = null, Scene? sceneOverride = null, bool isPrimary = true) {
         _cli = cli;
-        _settings = _store.Load();
-        Text = "OnTopReplica";
+        _sceneOverride = sceneOverride;
+        _isPrimary = isPrimary;
+        _store = ReplicaManager.Store;
+        _log = ReplicaManager.Log;
+        _settings = ReplicaManager.Settings;
+        Text = "OnTopReplica 5.0";
         try { var ip = Path.Combine(AppContext.BaseDirectory, "icon.ico"); if (File.Exists(ip)) Icon = new Icon(ip); } catch { /* keep default */ }
         StartPosition = FormStartPosition.Manual;
-        var s = _settings.LastScene;
-        if (_settings.RestoreSizeAndPosition) {
+        var s = sceneOverride ?? _settings.LastScene;
+        if (_settings.RestoreSizeAndPosition || sceneOverride is not null) {
             Location = new Point(s.WindowX, s.WindowY); Size = new Size(Math.Max(200, s.WindowWidth), Math.Max(120, s.WindowHeight));
-        } else { Location = new Point(80, 80); Size = new Size(640, 400); }
+        } else { Location = new Point(80 + (ReplicaManager.Replicas.Count * 30), 80 + (ReplicaManager.Replicas.Count * 30)); Size = new Size(640, 400); }
         if (Enum.TryParse<SnapCorner>(s.PositionLock, out var lockPos)) _positionLock = lockPos;
         // keep on screen if the saved monitor is gone
         var scr = Screen.FromPoint(Location);
@@ -64,7 +73,7 @@ sealed class MainForm : Form {
         _settings.KeepAspectRatio = s.KeepAspectRatio;
         // Like the original app (SizableToolWindow): a tool window. Browsers' occlusion trackers
         // (Gecko WinWindowOcclusionTracker, Chromium) ignore WS_EX_TOOLWINDOW windows as occluders
-        // and don't hook their process for move events — a normal app-window clone above the game
+        // and don't hook their process for move events - a normal app-window clone above the game
         // triggers occlusion recalculation and the source (e.g. LibreWolf under a fullscreen game)
         // gets marked occluded and stops producing frames.
         FormBorderStyle = s.Borderless ? FormBorderStyle.None : FormBorderStyle.SizableToolWindow;
@@ -84,10 +93,10 @@ sealed class MainForm : Form {
         // retry the clone stays black until the user happens to resize/move our window.
         _baseOpacity = Opacity;
         _thumbTimer.Tick += (_, _) => {
-            if (_source != IntPtr.Zero && !WindowApi.IsWindow(_source)) ClearSource();
+            if (_source != IntPtr.Zero && !WindowApi.IsWindow(_source)) { _log.Write($"source lost: {_sourceTitle}"); ClearSource(); }
             else if (_source != IntPtr.Zero) {
                 // Like the original app: only re-apply thumbnail properties when the source
-                // size changed (plus on resize/move/SetSource) — not on a polling timer.
+                // size changed (plus on resize/move/SetSource) - not on a polling timer.
                 var sz = _thumb.SourceSize;
                 if (sz.W > 0 && sz != _lastSrcSize) { _lastSrcSize = sz; UpdateThumbnail(); RefreshAspectRatio(); }
             }
@@ -97,15 +106,22 @@ sealed class MainForm : Form {
         _thumbTimer.Start();
         Shown += (_, _) => {
             RegisterHotKeys();
-            TryRestoreLast();
+            bool willRestoreWorkspace = _isPrimary && ReplicaManager.PendingWorkspaceRestore is { Replicas.Count: > 0 };
+            if (_sceneOverride is not null) ApplyScene(_sceneOverride);
+            else if (!willRestoreWorkspace) TryRestoreLast();
             ApplyClickThrough(s.ClickThrough, silent: true);
             if (_positionLock is { } lp) QuickPosition(lp);
+            ApplyAppearance();
             ApplyCli();
+            ReplicaManager.Register(this);
+            if (willRestoreWorkspace && ReplicaManager.PendingWorkspaceRestore is { } ws) {
+                ReplicaManager.PendingWorkspaceRestore = null;
+                BeginInvoke(() => { try { ReplicaManager.RestoreWorkspace(ws); } catch (Exception ex) { _log.WriteException("RestoreWorkspace", ex); } });
+            }
         };
         DpiChanged += (_, _) => UpdateThumbnail();
-    }
-
-    string KeeperStatePath() => Path.Combine(_store.DirectoryPath, "keeper-parked.json");
+        FormClosed += (_, _) => ReplicaManager.Unregister(this);
+    }    string KeeperStatePath() => Path.Combine(_store.DirectoryPath, "keeper-parked.json");
 
     /// <summary>If a previous instance was killed while a source was parked, put that window back.</summary>
     void RestoreOrphanedParkedWindow() {
@@ -128,6 +144,57 @@ sealed class MainForm : Form {
         } catch (Exception ex) { _log.WriteException("RestoreOrphanedParkedWindow", ex); }
     }
 
+    // ---------- v5: appearance / snapping ----------
+    public void ApplyAppearance() {
+        try { DwmApi.ApplyRoundedCorners(Handle, _settings.RoundedCornersDefault); } catch { }
+        try {
+            int color = DwmApi.ParseColorBgr(_settings.AccentColor, DwmApi.DWMWA_COLOR_DEFAULT);
+            DwmApi.ApplyBorderColor(Handle, _source != IntPtr.Zero ? color : DwmApi.DWMWA_COLOR_DEFAULT);
+        } catch { }
+    }
+
+    void SnapMove(ref Message m) {
+        if (!_settings.SnapToEdges || _fullscreen) return;
+        var rc = Marshal.PtrToStructure<RectNative>(m.LParam);
+        int w = rc.Right - rc.Left, h = rc.Bottom - rc.Top;
+        var wa = WindowApi.MonitorWorkRectForWindow(Handle);
+        if (wa.Width <= 0) { var s = Screen.FromPoint(new Point(rc.Left, rc.Top)).WorkingArea; wa = new WindowRect(s.Left, s.Top, s.Width, s.Height); }
+        const int snap = 12;
+        int nx = rc.Left, ny = rc.Top;
+        // screen edges
+        if (Math.Abs(nx - wa.X) <= snap) nx = wa.X;
+        if (Math.Abs(ny - wa.Y) <= snap) ny = wa.Y;
+        if (Math.Abs((nx + w) - wa.Right) <= snap) nx = wa.Right - w;
+        if (Math.Abs((ny + h) - wa.Bottom) <= snap) ny = wa.Bottom - h;
+        // other replicas
+        foreach (var other in ReplicaManager.Replicas) {
+            if (other == this || !other.Visible) continue;
+            var o = WindowApi.RectOf(other.Handle);
+            if (Math.Abs(nx - o.Right) <= snap) nx = o.Right;
+            if (Math.Abs((nx + w) - o.X) <= snap) nx = o.X - w;
+            if (Math.Abs(ny - o.Bottom) <= snap) ny = o.Bottom;
+            if (Math.Abs((ny + h) - o.Y) <= snap) ny = o.Y - h;
+            // align edges
+            if (Math.Abs(nx - o.X) <= snap) nx = o.X;
+            if (Math.Abs(ny - o.Y) <= snap) ny = o.Y;
+        }
+        rc.Left = nx; rc.Top = ny; rc.Right = nx + w; rc.Bottom = ny + h;
+        Marshal.StructureToPtr(rc, m.LParam, false);
+    }
+
+    public void ForceClose() { _exit = true; try { Close(); } catch { } }
+    public bool IsClickThrough => _miClickThrough?.Checked ?? false;
+    public bool IsBorderless => _settings.Borderless;
+    public void ApplyClickThroughPublic(bool on) { ApplyClickThrough(on); }
+    public void ApplyBorderlessPublic(bool on) { ApplyBorderless(on); }
+    public void PickWindowPublic() { Show(); Activate(); PickWindow(); }
+    public void CloneForegroundPublic() { CloneForeground(); }
+    public void BeginCropPublic() { _cropMode = true; Cursor = Cursors.Cross; Show(); Activate(); }
+    public void ClearCropPublic() { _crop = null; _cropMode = false; UpdateThumbnail(); RefreshAspectRatio(); }
+    public void SwitchToSourcePublic() => SwitchToSource();
+    public void ToggleFullscreenPublic() => ToggleFullscreen();
+    public void QuickPositionPublic(SnapCorner pos) => QuickPosition(pos);
+    public void SetOpacityPublic(double opacity) { Opacity = _baseOpacity = Math.Clamp(opacity, 0.1, 1.0); Save(); }
     // ---------- menus ----------
     void BuildMenus() {
         // Set renderers BEFORE adding items: dropdown strips capture the renderer's
@@ -141,8 +208,12 @@ sealed class MainForm : Form {
         }
         var scenes = new ToolStripMenuItem("Scenes");
         scenes.DropDownOpening += (_, _) => RebuildScenesMenu(scenes);
-        _miClickThrough = M("Click-through", () => ApplyClickThrough(_miClickThrough.Checked), check: true);
+        var workspaces = new ToolStripMenuItem("Workspaces");
+        workspaces.DropDownOpening += (_, _) => RebuildWorkspacesMenu(workspaces);
+        var windowList = new ToolStripMenuItem("Window list");
+        windowList.DropDownOpening += (_, _) => RebuildWindowListMenu(windowList);
 
+        _miClickThrough = M("Click-through", () => ApplyClickThrough(_miClickThrough.Checked), check: true);
         _miCloseToTray = M("Close button hides to tray", () => { _settings.CloseToTray = _miCloseToTray.Checked; Save(); }, check: true);
         _miCloseToTray.Checked = _settings.CloseToTray;
         _miFullscreen = M("Fullscreen / windowed", ToggleFullscreen, check: true);
@@ -156,31 +227,42 @@ sealed class MainForm : Form {
         _miRestoreSize.Checked = _settings.RestoreSizeAndPosition;
         _miClickForwarding = M("Click forwarding", () => { _settings.LastScene.ClickForwarding = _miClickForwarding.Checked; Save(); }, check: true);
         _miClickForwarding.Checked = _settings.LastScene.ClickForwarding;
-        _miGroupSwitch = M("Group switch mode…", OpenGroupSwitch, check: true);
-        var windowList = new ToolStripMenuItem("Window list");
-        windowList.DropDownOpening += (_, _) => RebuildWindowListMenu(windowList);
+        _miGroupSwitch = M("Group switch mode", OpenGroupSwitch, check: true);
+        _miSnapEdges = M("Snap to edges / replicas", () => { _settings.SnapToEdges = _miSnapEdges.Checked; Save(); }, check: true);
+        _miSnapEdges.Checked = _settings.SnapToEdges;
+        _miRounded = M("Rounded corners", () => { _settings.RoundedCornersDefault = _miRounded.Checked; foreach (var r in ReplicaManager.Replicas) r.ApplyAppearance(); Save(); }, check: true);
+        _miRounded.Checked = _settings.RoundedCornersDefault;
+
         _menu.Items.AddRange(new ToolStripItem[] {
-            M("Select a window…", PickWindow),
+            M("Select a window...", PickWindow),
             M("Clone foreground window", CloneForeground),
-            new ToolStripSeparator(),
-            QuickPositionMenu(M),
-            M("Crop region (drag on clone)…", () => { _cropMode = true; Cursor = Cursors.Cross; }),
-            M("Clear crop", () => { _crop = null; _cropMode = false; UpdateThumbnail(); RefreshAspectRatio(); }),
-            new ToolStripSeparator(),
-            OpacityMenu(), _miClickThrough, _miFullscreen, _miBorderless, _miAspect, _miRemember, _miClickForwarding,
-            new ToolStripSeparator(),
             windowList,
             M("Switch to cloned window", SwitchToSource),
-            ResizeMenu(M),
-            FullscreenModeMenu(M),
-            M("Region editor (numeric/saved)…", OpenRegionEditor),
-            _miGroupSwitch,
-            new ToolStripSeparator(), scenes,
-            _miRestoreSize,
-            _miCloseToTray,
             new ToolStripSeparator(),
-            M("Options…", OpenOptions),
-            M("About…", () => ShowDialogAboveClone(new AboutDialog())),
+            M("New replica window", () => ReplicaManager.SpawnReplica()),
+            M("Control center...", () => ReplicaManager.ShowControlCenter(this)),
+            new ToolStripSeparator(),
+            OpacityMenu(),
+            QuickPositionMenu(M),
+            ResizeMenu(M),
+            M("Crop region (drag)...", () => { _cropMode = true; Cursor = Cursors.Cross; }),
+            M("Clear crop", () => { _crop = null; _cropMode = false; UpdateThumbnail(); RefreshAspectRatio(); }),
+            M("Region editor...", OpenRegionEditor),
+            new ToolStripSeparator(),
+            _miClickThrough,
+            _miClickForwarding,
+            _miGroupSwitch,
+            _miBorderless,
+            _miFullscreen,
+            FullscreenModeMenu(M),
+            _miAspect,
+            _miSnapEdges,
+            new ToolStripSeparator(),
+            scenes,
+            workspaces,
+            new ToolStripSeparator(),
+            M("Options...", OpenOptions),
+            M("About", () => ShowDialogAboveClone(new AboutDialog())),
             M("Hide", () => Hide()),
             M("Exit", ExitApp),
         });
@@ -191,14 +273,20 @@ sealed class MainForm : Form {
         trayWindowList.DropDownOpening += (_, _) => RebuildWindowListMenu(trayWindowList);
         _trayMenu.Items.AddRange(new ToolStripItem[] {
             new ToolStripMenuItem("Show / hide", null, (_, _) => ToggleVisible()),
-            new ToolStripMenuItem("Select a window…", null, (_, _) => { Show(); PickWindow(); }),
+            new ToolStripMenuItem("Show all replicas", null, (_, _) => { foreach (var r in ReplicaManager.Replicas) { r.Show(); r.WindowState = FormWindowState.Normal; } Activate(); }),
+            new ToolStripMenuItem("New replica", null, (_, _) => ReplicaManager.SpawnReplica()),
+            new ToolStripMenuItem("Control center...", null, (_, _) => { Show(); ReplicaManager.ShowControlCenter(this); }),
+            new ToolStripSeparator(),
+            new ToolStripMenuItem("Select a window...", null, (_, _) => { Show(); PickWindow(); }),
             trayWindowList,
             new ToolStripMenuItem("Switch to cloned window", null, (_, _) => SwitchToSource()),
-            QuickPositionMenu(null),
-            new ToolStripMenuItem("Reset window", null, (_, _) => ResetMainFormWithConfirmation()),
+            new ToolStripSeparator(),
+            new ToolStripMenuItem("Save workspace", null, (_, _) => { ReplicaManager.SaveLastWorkspace(); ReplicaManager.SaveSettings(); _tray.ShowBalloonTip(1500, "OnTopReplica", "Workspace saved.", ToolTipIcon.Info); }),
+            new ToolStripMenuItem("Options...", null, (_, _) => { Show(); OpenOptions(); }),
+            new ToolStripSeparator(),
             new ToolStripMenuItem("Exit", null, (_, _) => ExitApp()),
         });
-        _tray.Icon = Icon; _tray.Text = "OnTopReplica"; _tray.Visible = true; _tray.ContextMenuStrip = _trayMenu;
+        _tray.Icon = Icon; _tray.Text = "OnTopReplica 5.0"; _tray.Visible = _isPrimary; _tray.ContextMenuStrip = _trayMenu;
         _tray.DoubleClick += (_, _) => ShowFromTray();
     }
 
@@ -293,12 +381,13 @@ sealed class MainForm : Form {
     }
 
     ToolStripMenuItem ResizeMenu(Func<string, Action?, bool, ToolStripMenuItem> M) {
-        var m = new ToolStripMenuItem("Resize");
+        var m = new ToolStripMenuItem("Resize / fit");
         m.DropDownItems.Add(new ToolStripMenuItem("Original size (100%)", null, (_, _) => ResizePreset(1.0)));
         m.DropDownItems.Add(new ToolStripMenuItem("Double size (200%)", null, (_, _) => ResizePreset(2.0)));
         m.DropDownItems.Add(new ToolStripMenuItem("Half size (50%)", null, (_, _) => ResizePreset(0.5)));
         m.DropDownItems.Add(new ToolStripMenuItem("Quarter size (25%)", null, (_, _) => ResizePreset(0.25)));
-        m.DropDownItems.Add(new ToolStripMenuItem("Fullscreen", null, (_, _) => ToggleFullscreen()));
+        m.DropDownItems.Add(new ToolStripSeparator());
+        m.DropDownItems.Add(new ToolStripMenuItem("Fit to current source", null, (_, _) => { RefreshAspectRatio(); UpdateThumbnail(); }));
         return m;
     }
 
@@ -404,6 +493,28 @@ sealed class MainForm : Form {
         }
     }
 
+    void CycleGroupWindow() {
+        if (_group.Count == 0) {
+            _log.Write("Group cycle: no windows in group");
+            return;
+        }
+        // prune closed windows and refresh metadata
+        var alive = new List<(WindowInfo W, DateTime LastUsed)>();
+        foreach (var g in _group) {
+            if (!WindowApi.IsWindow(g.W.Handle)) continue;
+            var h = g.W.Handle;
+            alive.Add((new WindowInfo(g.W.Hwnd, WindowApi.Text(h), WindowApi.Class(h), WindowApi.IsIconic(h), WindowApi.RectOf(h)), g.LastUsed));
+        }
+        _group.Clear(); _group.AddRange(alive);
+        if (_group.Count == 0) { _miGroupSwitch.Checked = false; return; }
+        int idx = _group.FindIndex(g => g.W.Handle == _source);
+        int next = (idx + 1) % _group.Count;
+        var w = _group[next].W;
+        _group[next] = (w, DateTime.Now);
+        _miGroupSwitch.Checked = true;
+        SetSource(w);
+        _log.Write($"Group cycle: cloned '{w.Title}' ({next + 1}/{_group.Count})");
+    }
     void PollGroupSwitch() {
         if (_group.Count == 0) return;
         var fg = WindowApi.GetForegroundWindow();
@@ -427,17 +538,26 @@ sealed class MainForm : Form {
         _settings.HotkeyToggleVisible = d.TxtShowHide.Text;
         _settings.HotkeyCloneForeground = d.TxtClone.Text;
         _settings.HotkeyToggleClickThrough = d.TxtClickThrough.Text;
+        _settings.HotkeyNewReplica = d.TxtNewReplica.Text;
+        _settings.HotkeyControlCenter = d.TxtControlCenter.Text;
+        _settings.HotkeyCycleGroup = d.TxtCycleGroup.Text;
+        _settings.ClickThroughOpacity = (double)d.NumClickThroughOpacity.Value / 100.0;
         _settings.RememberLastWindow = d.ChkRestoreWindow.Checked; _miRemember.Checked = d.ChkRestoreWindow.Checked;
         _settings.RestoreSizeAndPosition = d.ChkRestoreSize.Checked; _miRestoreSize.Checked = d.ChkRestoreSize.Checked;
         _settings.CloseToTray = d.ChkCloseToTray.Checked; _miCloseToTray.Checked = d.ChkCloseToTray.Checked;
+        _settings.StartWithWindows = d.ChkStartWithWindows.Checked;
+        _settings.RestoreWorkspaceOnLaunch = d.ChkRestoreWorkspace.Checked;
+        _settings.SnapToEdges = d.ChkSnapEdges.Checked; _miSnapEdges.Checked = d.ChkSnapEdges.Checked;
+        _settings.RoundedCornersDefault = d.ChkRounded.Checked; _miRounded.Checked = d.ChkRounded.Checked;
         _settings.Language = d.CmbLanguage.SelectedItem?.ToString() is { } l && l != "(system default)" ? l : "";
         if (d.ChkBorderless.Checked != _settings.Borderless) ApplyBorderless(d.ChkBorderless.Checked);
+        try { StartupManager.Apply(_settings.StartWithWindows); } catch { }
         // re-register hotkeys with the new specs
-        UnregisterHotKey(Handle, HK_TOGGLE); UnregisterHotKey(Handle, HK_CLONE); UnregisterHotKey(Handle, HK_CLICK);
+        UnregisterHotKey(Handle, HK_TOGGLE); UnregisterHotKey(Handle, HK_CLONE); UnregisterHotKey(Handle, HK_CLICK); UnregisterHotKey(Handle, HK_NEW); UnregisterHotKey(Handle, HK_CENTER); UnregisterHotKey(Handle, HK_CYCLE_GROUP);
         RegisterHotKeys();
+        foreach (var r in ReplicaManager.Replicas) r.ApplyAppearance();
         Save();
     }
-
     void ResetMainFormWithConfirmation() {
         if (MessageBox.Show(this, "Reset the clone window to its initial state?\nThis clears the current clone, crop and position.", "OnTopReplica",
             MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
@@ -458,7 +578,7 @@ sealed class MainForm : Form {
         WindowApi.GetCursorPos(out var p);
         var r = WindowApi.RectOf(Handle);
         bool inside = p.X >= r.X && p.X < r.Right && p.Y >= r.Y && p.Y < r.Bottom;
-        double want = inside ? 0.6 : _baseOpacity;
+        double want = inside ? Math.Clamp(_settings.ClickThroughOpacity, 0.1, 1.0) : _baseOpacity;
         if (Math.Abs(Opacity - want) > 0.001) {
             Opacity = want;
             EnsureClickThroughStyle();
@@ -579,6 +699,28 @@ sealed class MainForm : Form {
         return ShowDialogAboveClone(f) == DialogResult.OK ? tb.Text.Trim() : null;
     }
 
+    void RebuildWorkspacesMenu(ToolStripMenuItem root) {
+        root.DropDownItems.Clear();
+        var save = new ToolStripMenuItem("Save current workspace...");
+        save.Click += (_, _) => {
+            string? name = Prompt("Workspace name:", $"Workspace {_settings.Workspaces.Count + 1}");
+            if (name is null) return;
+            ReplicaManager.SaveWorkspace(name.Trim());
+        };
+        root.DropDownItems.Add(save);
+        var restoreLast = new ToolStripMenuItem("Restore last workspace");
+        restoreLast.Click += (_, _) => { if (_settings.LastWorkspace is { } ws) ReplicaManager.RestoreWorkspace(ws); };
+        restoreLast.Enabled = _settings.LastWorkspace is { Replicas.Count: > 0 };
+        root.DropDownItems.Add(restoreLast);
+        root.DropDownItems.Add(new ToolStripSeparator());
+        foreach (var ws in _settings.Workspaces.ToList()) {
+            var item = new ToolStripMenuItem(ws.Name + $" ({ws.Replicas.Count})");
+            var load = new ToolStripMenuItem("Restore"); load.Click += (_, _) => ReplicaManager.RestoreWorkspace(ws);
+            var del = new ToolStripMenuItem("Delete"); del.Click += (_, _) => { _settings.Workspaces.Remove(ws); Save(); };
+            item.DropDownItems.Add(load); item.DropDownItems.Add(del);
+            root.DropDownItems.Add(item);
+        }
+    }
     // ---------- source selection ----------
     void PickWindow() {
         using var p = new WindowPickerForm { OwnerHwnd = Handle };
@@ -597,7 +739,7 @@ sealed class MainForm : Form {
             _log.Write($"Cloning '{w.Title}' ({w.ClassName})");
             // Persist immediately, so the last cloned window is remembered even on crash/kill.
             _settings.LastScene = SnapshotForPersist();
-            UpdateThumbnail(); RefreshAspectRatio(); Save();
+            UpdateThumbnail(); RefreshAspectRatio(); ApplyAppearance(); ReplicaManager.RefreshControlCenter(); Save();
         } catch (ThumbnailException ex) {
             _source = IntPtr.Zero;
             MessageBox.Show(this, ex.Message, "OnTopReplica", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -750,42 +892,54 @@ sealed class MainForm : Form {
     void ShowFromTray() { Show(); WindowState = FormWindowState.Normal; Activate(); }
 
     protected override void OnFormClosing(FormClosingEventArgs e) {
-        _log.Write($"FormClosing reason={e.CloseReason} exit={_exit} closeToTray={_settings.CloseToTray}");
-        if (!_exit && _settings.CloseToTray && e.CloseReason != CloseReason.WindowsShutDown) {
+        _log.Write($"FormClosing reason={e.CloseReason} exit={_exit} closeToTray={_settings.CloseToTray} primary={_isPrimary}");
+        if (!_exit && _isPrimary && _settings.CloseToTray && e.CloseReason != CloseReason.WindowsShutDown) {
             e.Cancel = true; Hide(); return;
+        }
+        if (!_exit && !_isPrimary && _settings.CloseToTray && e.CloseReason == CloseReason.UserClosing) {
+            // secondary replica: just close it (remove from workspace) unless user explicitly hid via menu
         }
         _thumb.Dispose();
         _settings.LastScene = SnapshotForPersist();
+        if (_isPrimary) ReplicaManager.SaveLastWorkspace();
         Save();
         base.OnFormClosing(e);
+    }    Scene Snapshot(string name) {
+        var s = Scene.Snapshot(name, Location.X, Location.Y, Size.Width, Size.Height, Opacity,
+            _miClickThrough.Checked, _sourceTitle, _sourceClass, _source.ToInt64(), _crop, _settings.Borderless, _settings.KeepAspectRatio);
+        s.ClickForwarding = _miClickForwarding?.Checked ?? false;
+        s.PositionLock = _positionLock?.ToString();
+        s.RoundedCorners = _settings.RoundedCornersDefault;
+        s.ShowHoverControls = _settings.ShowHoverControlsDefault;
+        s.BorderColor = _settings.AccentColor;
+        s.MonitorDevice = Screen.FromControl(this).DeviceName;
+        return s;
     }
-    Scene Snapshot(string name) => Scene.Snapshot(name, Location.X, Location.Y, Size.Width, Size.Height, Opacity,
-        _miClickThrough.Checked, _sourceTitle, _sourceClass, _source.ToInt64(), _crop, _settings.Borderless, _settings.KeepAspectRatio);
 
     /// <summary>Last-session snapshot; the source identity is dropped when "remember last window" is off.</summary>
-    Scene SnapshotForPersist() {
+    internal Scene SnapshotForPersist() {
         var s = Snapshot("Last session");
-        s.ClickForwarding = _miClickForwarding.Checked;
-        s.PositionLock = _positionLock?.ToString();
         if (!_settings.RememberLastWindow) { s.SourceTitle = ""; s.SourceClass = ""; s.SourceHwnd = 0; }
         return s;
     }
-    void ApplyScene(Scene sc) {
+    internal void ApplyScene(Scene sc) {
         Location = new Point(sc.WindowX, sc.WindowY); Size = new Size(sc.WindowWidth, sc.WindowHeight);
+        var scr = Screen.FromPoint(Location);
+        if (!scr.WorkingArea.IntersectsWith(new Rectangle(Location, Size))) Location = scr.WorkingArea.Location;
         Opacity = _baseOpacity = Math.Clamp(sc.Opacity, 0.1, 1.0);
         _crop = sc.HasCrop ? (sc.CropX!.Value, sc.CropY!.Value, sc.CropWidth!.Value, sc.CropHeight!.Value) : null;
         IntPtr h = (IntPtr)sc.SourceHwnd;
         if (h != IntPtr.Zero && WindowApi.IsWindow(h)) SetSource(new WindowInfo(sc.SourceHwnd, sc.SourceTitle, sc.SourceClass, WindowApi.IsIconic(h), WindowApi.RectOf(h)));
         else if (!string.IsNullOrEmpty(sc.SourceTitle) && WindowApi.ByTitleAndClass(sc.SourceTitle, sc.SourceClass) is { } w) SetSource(w);
         ApplyClickThrough(sc.ClickThrough, silent: true);
-        _miClickForwarding.Checked = sc.ClickForwarding;
-        _settings.KeepAspectRatio = sc.KeepAspectRatio; _miAspect.Checked = sc.KeepAspectRatio;
+        if (_miClickForwarding is not null) _miClickForwarding.Checked = sc.ClickForwarding;
+        _settings.KeepAspectRatio = sc.KeepAspectRatio; if (_miAspect is not null) _miAspect.Checked = sc.KeepAspectRatio;
         _positionLock = Enum.TryParse<SnapCorner>(sc.PositionLock, out var lp) ? lp : null;
         if (sc.Borderless != _settings.Borderless) ApplyBorderless(sc.Borderless);
         if (_positionLock is { } pl2) QuickPosition(pl2);
+        ApplyAppearance();
         UpdateThumbnail(); Save();
-    }
-    void Save() {
+    }    void Save() {
         try {
             // Keep LastScene current on every save, so state (borderless, lock, opacity…)
             // survives even a force-kill/crash, not only a clean exit.
@@ -793,15 +947,17 @@ sealed class MainForm : Form {
             _store.Save(_settings);
         } catch (Exception ex) { _log.WriteException("Save settings", ex); }
     }
-    void ExitApp() { _exit = true; Close(); }
+    void ExitApp() { _exit = true; ReplicaManager.RequestExit(); }
 
     // ---------- hotkeys ----------
     void RegisterHotKeys() {
         Reg(HK_TOGGLE, _settings.HotkeyToggleVisible); Reg(HK_CLONE, _settings.HotkeyCloneForeground); Reg(HK_CLICK, _settings.HotkeyToggleClickThrough);
+        if (_isPrimary) { Reg(HK_NEW, _settings.HotkeyNewReplica); Reg(HK_CENTER, _settings.HotkeyControlCenter); }
+        Reg(HK_CYCLE_GROUP, _settings.HotkeyCycleGroup);
     }
     void Reg(int id, string s) {
         if (HotKeyParser.TryParse(s, out var m, out var vk) && !RegisterHotKey(Handle, id, m, vk))
-            _log.Write($"RegisterHotKey ' {s}' failed (already in use?)");
+            _log.Write($"RegisterHotKey '{s}' failed (already in use?)");
     }
     const int WM_SIZING = 0x0214;
     /// <summary>While dragging a border, keep the client aspect == source aspect (no black bars).</summary>
@@ -870,24 +1026,60 @@ sealed class MainForm : Form {
 
     protected override void WndProc(ref Message m) {
         if (m.Msg == WM_SIZING) HandleSizing(ref m);
+        if (m.Msg == WM_MOVING) SnapMove(ref m);
         if (m.Msg == WM_HOTKEY) {
             switch (m.WParam.ToInt32()) {
                 case HK_TOGGLE: ToggleVisible(); break;
                 case HK_CLONE: CloneForeground(); break;
                 case HK_CLICK: ApplyClickThrough(!_miClickThrough.Checked); break;
+                case HK_NEW: ReplicaManager.SpawnReplica(); break;
+                case HK_CENTER: ReplicaManager.ShowControlCenter(this); break;
+                case HK_CYCLE_GROUP: CycleGroupWindow(); break;
             }
             return;
         }
         base.WndProc(ref m);
     }
-
     protected override void Dispose(bool disposing) {
         if (disposing) {
-            UnregisterHotKey(Handle, HK_TOGGLE); UnregisterHotKey(Handle, HK_CLONE); UnregisterHotKey(Handle, HK_CLICK);
+            try { UnregisterHotKey(Handle, HK_TOGGLE); UnregisterHotKey(Handle, HK_CLONE); UnregisterHotKey(Handle, HK_CLICK); UnregisterHotKey(Handle, HK_NEW); UnregisterHotKey(Handle, HK_CENTER); UnregisterHotKey(Handle, HK_CYCLE_GROUP); } catch { }
             _tray.Visible = false; _tray.Dispose(); _trayMenu.Dispose(); _thumbTimer.Dispose(); _thumb.Dispose();
             var c = _components; c?.Dispose();
         }
         base.Dispose(disposing);
-    }
-    readonly Container? _components;
+    }    readonly Container? _components;
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
