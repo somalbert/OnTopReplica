@@ -263,6 +263,7 @@ sealed class MainForm : Form {
             new ToolStripSeparator(),
             M("Options...", OpenOptions),
             M("About", () => ShowDialogAboveClone(new AboutDialog())),
+            M("Close this clone", CloseThisReplica),
             M("Hide", () => Hide()),
             M("Exit", ExitApp),
         });
@@ -947,6 +948,16 @@ sealed class MainForm : Form {
             _store.Save(_settings);
         } catch (Exception ex) { _log.WriteException("Save settings", ex); }
     }
+    void CloseThisReplica() {
+        if (_isPrimary) {
+            if (ReplicaManager.Replicas.Count <= 1) { ExitApp(); return; }
+            // Primary owns the tray icon/hotkeys; keep it alive but hide it.
+            Hide();
+            return;
+        }
+        Close();
+    }
+
     void ExitApp() { _exit = true; ReplicaManager.RequestExit(); }
 
     // ---------- hotkeys ----------
